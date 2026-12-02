@@ -5,8 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 # The PyPI name "vidgrid" belongs to an unrelated project; the command is still `vidgrid`.
 name = "vidgrid-cli"
-version = "0.2.0"
-description = "Let your coding agent watch a screen recording: timestamped contact sheets, change frames, one file."
+version = "0.3.0"
+description = "Let your coding agent watch a screen recording: change frames, zoom to the change, token estimates, evidence clips. One file."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"

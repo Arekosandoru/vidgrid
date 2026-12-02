@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.0 — 2026-12-02
+
+Zoom, cost and evidence. Every 0.2 command produces the same sheets as before;
+`sheets.json` only gains keys.
+
+- `--crop X,Y,W,H`: limit sheets, change detection, `--at` and `--clip` to one
+  region of the screen, in source pixels.
+- With `--changes`, every changed tile gets a `region` in `sheets.json`: the box
+  that changed since the previous sample, in the same `X,Y,W,H` form `--crop`
+  takes. Measured on 192 px greyscale copies in plain Python, no dependencies.
+- `--outline`: with `--changes`, draw a red box around each tile's change.
+- `--fit standard|high`: pick the largest tile (or shrink the `--at` frame) so
+  Claude reads each image without resizing it.
+- `sheet_size` and `image_tokens` in `sheets.json` and in the summary: estimated
+  Claude image tokens per sheet and in total for both tiers, with a hint when the
+  standard tier would shrink the sheets. `--at --json` reports them too.
+- `coverage` in `sheets.json`: with `--changes`, changes found, shown and hidden
+  and the stretches with the most hidden changes; otherwise the sampling interval.
+- `--clip START-END` (`--clip-format gif|mp4`): a short evidence clip with the
+  timecode burned in, at most 30 s, 12 fps and 960 px wide, no audio.
+- Rotated phone recordings: sizes, crops and regions now follow the upright picture ffmpeg decodes, not the stored landscape size.
+- 47 tests.
+
 ## 0.2.0 — 2026-12-02
 
 - `--changes`: keep only frames where the picture changed. One extra ffmpeg pass
