@@ -1,0 +1,42 @@
+name: Bug report
+description: vidgrid crashed, or the sheets or sheets.json are wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not attach real screen recordings that show private data.
+        A synthetic clip or an `ffmpeg -f lavfi` command that reproduces the problem is best.
+  - type: input
+    id: command
+    attributes:
+      label: Command you ran
+      placeholder: vidgrid rec.mp4 --changes --count 9
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: vidgrid's output, and sheets.json if it matters. Remove private paths.
+      render: text
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Output of `vidgrid --version` and the first line of `ffmpeg -version`
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: OS
+      options: [Windows, macOS, Linux, Other]
+    validations:
+      required: true

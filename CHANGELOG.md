@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.2.0 — 2026-12-02
+
+- `--changes`: keep only frames where the picture changed. One extra ffmpeg pass
+  (`fps` → `scale` → `mpdecimate`) finds the changes; when there are more than
+  `--count`, the first and last frame of every burst of change are kept and the
+  rest are spread evenly. Every detected time goes into `sheets.json` under
+  `"changes"`, and the manifest gets `"mode": "changes"`. Other output is
+  unchanged.
+- Fix: with `--start`, burned-in tile labels counted from 00:00:00 while
+  `sheets.json` had the right times. Labels now include the start offset.
+- Fix: the image2 muxer could pad gaps between sheet timestamps with duplicate
+  sheets; sheets are now numbered consecutively after `tile`.
+- `--interval` and `--start`/`--end` accept milliseconds (`500ms`), as the README
+  already claimed.
+- Synthetic 60-second demo recording with a UI flicker in `docs/demo/`, rebuilt
+  by `docs/demo/make_demo.py`.
+- PyPI distribution name `vidgrid-cli` (the name `vidgrid` belongs to another
+  project); the command is still `vidgrid`. Release workflow with trusted
+  publishing.
+- CONTRIBUTING, ROADMAP and issue templates.
+- 30 tests.
+
 ## 0.1.0 — 2026-10-24
 
 First release.
@@ -14,4 +36,4 @@ First release.
 - Agent Skill in `skills/vidgrid/SKILL.md`.
 - Degrades gracefully when ffmpeg lacks the `drawtext` filter (Homebrew): sheets
   still render, timecodes stay in `sheets.json` only.
-- 21 tests, CI on Linux, macOS and Windows.
+- 22 tests, CI on Linux, macOS and Windows.
