@@ -1,0 +1,23 @@
+name: Feature request
+description: Something your agent needed from a video and could not get
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Check [ROADMAP.md](https://github.com/Arekosandoru/vidgrid/blob/main/ROADMAP.md) first; some ideas are parked until enough people ask.
+  - type: textarea
+    id: situation
+    attributes:
+      label: What were you trying to do?
+      description: The recording, the question you asked your agent, and where it went wrong.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would have helped?
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      placeholder: Claude Code, Codex, Cursor, ...

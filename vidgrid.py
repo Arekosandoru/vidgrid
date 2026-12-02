@@ -18,7 +18,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 FONT_CANDIDATES = [
     # Windows
@@ -39,6 +39,8 @@ DEFAULT_GRID = "3x3"
 DEFAULT_TILE_WIDTH = 512
 DEFAULT_COUNT = 36
 DEFAULT_QUALITY = 3
+# --changes looks at five frames a second unless --interval says otherwise.
+DEFAULT_CHANGE_STEP = 0.2
 
 PTS_RE = re.compile(r"pts_time:([0-9]+(?:\.[0-9]+)?)")
 
@@ -51,10 +53,12 @@ class VidgridError(Exception):
 
 
 def parse_time(text: str) -> float:
-    """Accept 83, 1:23, 0:01:23.500 or 1m23s."""
+    """Accept 83, 1:23, 0:01:23.500, 1m23s or 500ms."""
     text = text.strip()
     if not text:
         raise VidgridError("empty timestamp")
+    if text.lower().endswith("ms") and text[:-2].replace(".", "", 1).isdigit():
+        return float(text[:-2]) / 1000.0
     if text[-1] in "hms":
         total, num = 0.0, ""
         for ch in text.lower():
@@ -171,16 +175,21 @@ def find_font(explicit: str | None) -> Path | None:
     return None
 
 
-_DRAWTEXT: bool | None = None
+_FILTERS: str | None = None
+
+
+def supports_filter(name: str) -> bool:
+    """ffmpeg builds differ: Homebrew's has no drawtext, minimal builds drop more."""
+    global _FILTERS
+    if _FILTERS is None:
+        result = _run(["ffmpeg", "-hide_banner", "-filters"])
+        _FILTERS = result.stdout if result.returncode == 0 else ""
+    return re.search(rf"^\s*\S*\s+{re.escape(name)}\s", _FILTERS, re.M) is not None
 
 
 def supports_drawtext() -> bool:
     """ffmpeg can be built without libfreetype, so drawtext is not guaranteed."""
-    global _DRAWTEXT
-    if _DRAWTEXT is None:
-        result = _run(["ffmpeg", "-hide_banner", "-filters"])
-        _DRAWTEXT = result.returncode == 0 and "drawtext" in result.stdout
-    return _DRAWTEXT
+    return supports_filter("drawtext")
 
 
 def build_filter(
@@ -190,6 +199,8 @@ def build_filter(
     rows: int,
     font_size: int | None,
     limit: float | None = None,
+    select: list[int] | None = None,
+    offset: float = 0.0,
 ) -> str:
     # A fraction, not a rounded float: fps=1/6.000000000 becomes the exact rational
     # 1/6, so the last sample lands on the final frame instead of an epsilon past it.
@@ -198,18 +209,97 @@ def build_filter(
         # -t truncates the muxer, not the filtergraph, so tile still buffers frames
         # past the range; trim inside the graph is exact.
         chain.append(f"trim=duration={limit:.6f},setpts=PTS-STARTPTS")
-    chain += [f"fps=1/{interval:.9f}", "showinfo", f"scale={tile_width}:-2"]
+    chain.append(f"fps=1/{interval:.9f}")
+    if select is not None:
+        # Indices count the frames fps emits, the same sequence detect_changes saw.
+        terms = "+".join(f"eq(n,{i})" for i in select)
+        chain.append(f"select='{terms}'")
+    chain += ["showinfo", f"scale={tile_width}:-2"]
     if font_size:
         # font.ttf is copied next to the filter script, so no path escaping and
         # no colon/space bugs on any platform.
         chain.append(
             "drawtext=fontfile=font.ttf"
-            f":text='%{{pts\\:hms}}'"
+            # -ss restarts pts at zero, so the label adds the start back: a tile
+            # at 1:30 reads 00:01:30, the same as sheets.json.
+            f":text='%{{pts\\:hms\\:{offset:.3f}}}'"
             f":x=6:y=6:fontsize={font_size}"
             ":fontcolor=white:box=1:boxcolor=black@0.65:boxborderw=4"
         )
     chain.append(f"tile={cols}x{rows}")
+    # Number the sheets 0, 1, 2 ... Without this, a gap in sheet timestamps (select
+    # skipping a quiet stretch) makes the image2 muxer pad it with duplicate sheets.
+    # Tile times were already read by showinfo, so nothing downstream needs the pts.
+    chain.append("setpts=N/FRAME_RATE/TB")
     return ",".join(chain)
+
+
+# ---------------------------------------------------------------- change detection
+
+
+def detect_changes(video: Path, start: float, limit: float | None, step: float) -> list[float]:
+    """Times (relative to start) of sampled frames that differ from the last kept one.
+
+    Samples every `step` seconds and lets ffmpeg's mpdecimate drop frames that look
+    like the previous kept frame. A static screen recording collapses to a handful
+    of frames; a button that blinks for 0.4 s survives.
+    """
+    chain = []
+    if limit is not None:
+        chain.append(f"trim=duration={limit:.6f},setpts=PTS-STARTPTS")
+    chain += [
+        f"fps=1/{step:.9f}",
+        # Detection runs on a small copy: fast, and immune to encoder noise.
+        "scale='min(640,iw)':-2",
+        "mpdecimate",
+        "showinfo",
+    ]
+    result = _run(
+        [
+            "ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "info",
+            "-ss", f"{start:.3f}", "-i", str(video),
+            "-vf", ",".join(chain), "-an", "-sn", "-f", "null", "-",
+        ]
+    )
+    if result.returncode != 0:
+        raise VidgridError(f"ffmpeg failed while looking for changes:\n{result.stderr.strip()[-1200:]}")
+    return [float(m) for m in PTS_RE.findall(result.stderr)]
+
+
+def _spread(items: list, k: int) -> list:
+    """k items spread evenly across the list, first and last included."""
+    if k >= len(items):
+        return list(items)
+    if k <= 0:
+        return []
+    if k == 1:
+        return [items[0]]
+    return [items[round(i * (len(items) - 1) / (k - 1))] for i in range(k)]
+
+
+def pick_changes(times: list[float], step: float, count: int) -> list[float]:
+    """Choose at most `count` change times, keeping the edges of every change.
+
+    Consecutive changed samples form a run (a cursor drag, a scroll). The first and
+    last frame of each run carry most of the story, so they go in first; the rest
+    of the budget is spread evenly over what is left.
+    """
+    if len(times) <= count:
+        return list(times)
+    runs: list[list[float]] = []
+    for t in times:
+        if runs and t - runs[-1][-1] <= step * 1.5:
+            runs[-1].append(t)
+        else:
+            runs.append([t])
+    starts = [r[0] for r in runs]
+    if len(starts) >= count:
+        return _spread(starts, count)
+    ends = [r[-1] for r in runs if len(r) > 1]
+    chosen = set(starts) | set(_spread(ends, count - len(starts)))
+    rest = [t for t in times if t not in chosen]
+    chosen |= set(_spread(rest, count - len(chosen)))
+    return sorted(chosen)
 
 
 # ---------------------------------------------------------------- core
@@ -229,6 +319,8 @@ def make_sheets(
     font: Path | None,
     timestamps: bool,
     quiet: bool,
+    select: list[int] | None = None,
+    changes: list[float] | None = None,
 ) -> dict:
     info = probe(video)
     duration = end - start if end is not None else info["duration"] - start
@@ -275,6 +367,8 @@ def make_sheets(
             rows,
             font_size,
             limit=duration if end is not None else None,
+            select=select,
+            offset=start,
         )
         pattern = out_dir / "sheet_%02d.jpg"
         cmd = [
@@ -312,7 +406,8 @@ def make_sheets(
 
     per_sheet = cols * rows
     if not times:
-        times = [start + i * interval for i in range(len(sheets) * per_sheet)]
+        indices = select if select is not None else range(len(sheets) * per_sheet)
+        times = [start + i * interval for i in indices]
     # ffmpeg can emit a final partial sheet; never claim more tiles than exist.
     times = times[: len(sheets) * per_sheet]
 
@@ -327,6 +422,9 @@ def make_sheets(
         "timestamps": bool(font_size),
         "sheets": [],
     }
+    if changes is not None:
+        manifest["mode"] = "changes"
+        manifest["changes"] = [round(start + t, 3) for t in changes]
     for index, sheet in enumerate(sheets):
         chunk = times[index * per_sheet : (index + 1) * per_sheet]
         manifest["sheets"].append(
@@ -354,6 +452,8 @@ def make_sheets(
             if sheet["tiles"]:
                 tag = "" if len(sheet["tiles"]) == per_sheet else "  (partial)"
                 print(f"  {sheet['file']}  {sheet['tiles'][0]['ts']} .. {sheet['tiles'][-1]['ts']}{tag}")
+        if changes is not None:
+            print(f"  {len(changes)} change(s) found, {total} shown; all times in sheets.json \"changes\"")
         print(f"manifest: {out_dir / 'sheets.json'}")
     return manifest
 
@@ -407,6 +507,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--start", default="0", help="start of the range (default 0)")
     parser.add_argument("--end", default=None, help="end of the range")
     parser.add_argument("--quality", type=int, default=DEFAULT_QUALITY, help="JPEG quality 1-31, lower is better")
+    parser.add_argument(
+        "--changes",
+        action="store_true",
+        help="only frames where the picture changes; best for screen recordings"
+        f" (checks every {DEFAULT_CHANGE_STEP}s, or every --interval)",
+    )
     parser.add_argument("--at", default=None, help="grab one full-size frame at this time instead of sheets")
     parser.add_argument("--font", default=None, help="font file for the timecode overlay")
     parser.add_argument("--no-timestamps", action="store_true", help="do not burn timecodes into the tiles")
@@ -448,16 +554,35 @@ def main(argv: list[str] | None = None) -> int:
         start = parse_time(args.start)
         end = parse_time(args.end) if args.end else None
 
+        select = changes = None
         if args.interval:
             interval = parse_time(args.interval)
             if interval <= 0:
                 raise VidgridError("--interval must be positive")
+        elif args.changes:
+            interval = DEFAULT_CHANGE_STEP
         else:
             span = (end - start) if end is not None else (info["duration"] - start)
             count = args.count or DEFAULT_COUNT
             if count < 1:
                 raise VidgridError("--count must be at least 1")
             interval = max(span / count, 1.0 / 60.0)
+
+        if args.changes:
+            count = args.count or DEFAULT_COUNT
+            if count < 1:
+                raise VidgridError("--count must be at least 1")
+            if not supports_filter("mpdecimate"):
+                raise VidgridError(
+                    "--changes needs ffmpeg's mpdecimate filter, which this build lacks;"
+                    " run without --changes or install a full ffmpeg build"
+                )
+            limit = (end - start) if end is not None else None
+            changes = detect_changes(video, start, limit, interval)
+            if not changes:
+                raise VidgridError("no frames extracted - is the video decodable?")
+            chosen = pick_changes(changes, interval, count)
+            select = [round(t / interval) for t in chosen]
 
         manifest = make_sheets(
             video,
@@ -472,6 +597,8 @@ def main(argv: list[str] | None = None) -> int:
             font=find_font(args.font),
             timestamps=not args.no_timestamps,
             quiet=args.quiet or args.json,
+            select=select,
+            changes=changes,
         )
         if args.json:
             print(json.dumps(manifest, indent=2, ensure_ascii=False))

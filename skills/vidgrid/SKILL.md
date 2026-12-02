@@ -1,6 +1,6 @@
 ---
 name: vidgrid
-description: Watch a video by turning it into timestamped contact sheets - a grid of stills with the timecode burned into every tile - plus a sheets.json manifest mapping each tile to a second. Then pull one full-size frame at any timestamp. Use when the user hands over an .mp4/.mov/.mkv/.webm and asks what happens in it, when debugging a UI bug from a screen recording, or when reviewing gameplay footage.
+description: Watch a video by turning it into timestamped contact sheets - a grid of stills with the timecode burned into every tile - plus a sheets.json manifest mapping each tile to a second. For screen recordings it can keep only the frames where the picture changed. Then pull one full-size frame at any timestamp. Use when the user hands over an .mp4/.mov/.mkv/.webm and asks what happens in it, when debugging a UI bug from a screen recording, or when reviewing gameplay footage.
 ---
 
 # vidgrid
@@ -18,6 +18,20 @@ vidgrid <video> --out <dir>
 Defaults are sensible: 36 frames, 3×3 tiles, 512 px per tile, timestamps on.
 Use `--count` to change the number of frames and `--grid` for the layout.
 Long clips: raise the count rather than the per-second rate.
+
+**Screen recordings and UI bugs: add `--changes`.** A screen recording is
+mostly identical frames, and even sampling can step right over a 0.4 s flicker.
+`--changes` checks five frames a second and keeps only frames where the picture
+changed, so the sheets show the moments that matter:
+
+```bash
+vidgrid <video> --changes --out <dir>
+```
+
+Every detected change time is listed under `"changes"` in `sheets.json`, even
+when `--count` capped how many made it onto the sheets. If vidgrid rejects
+`--changes`, the installed version is older than 0.2: drop the flag, or ask the
+user to upgrade vidgrid.
 
 Pick a smaller range when you already know roughly where to look:
 
