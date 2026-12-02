@@ -21,7 +21,7 @@ Zoom, cost and evidence. Every 0.2 command produces the same sheets as before;
 - `--clip START-END` (`--clip-format gif|mp4`): a short evidence clip with the
   timecode burned in, at most 30 s, 12 fps and 960 px wide, no audio.
 - Rotated phone recordings: sizes, crops and regions now follow the upright picture ffmpeg decodes, not the stored landscape size.
-- 47 tests.
+- 49 tests.
 
 ## 0.2.0 — 2026-12-02
 

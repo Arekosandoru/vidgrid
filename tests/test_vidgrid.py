@@ -410,3 +410,17 @@ def test_rotated_phone_video_uses_upright_size(tmp_path: Path) -> None:
     assert vidgrid.main([str(rotated), "--out", str(out), "--at", "1", "--quiet"]) == 0
     (frame,) = out.glob("frame_*.jpg")
     assert image_dims(frame) == (240, 320)
+
+
+def test_crop_near_the_edge_stays_inside_the_frame() -> None:
+    # Codex review on PR #3: a crop 10 px from the edge used to grow past it.
+    for crop in [(310, 0, 50, 50), (0, 230, 50, 50), (318, 238, 20, 20)]:
+        x, y, w, h = vidgrid.fit_crop(crop, 320, 240)
+        assert w >= 16 and h >= 16
+        assert x + w <= 320 and y + h <= 240
+
+
+def test_fit_never_upscales_a_narrow_source() -> None:
+    # Codex review on PR #3: a source narrower than 64 px was scaled up to 64.
+    assert vidgrid.fit_tile_width(512, 3, 3, (40, 30), "standard") == 40
+    assert vidgrid.fit_tile_width(512, 3, 3, (41, 30), "standard") <= 41

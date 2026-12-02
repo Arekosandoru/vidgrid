@@ -127,12 +127,20 @@ def fit_crop(crop: Crop, width: int, height: int) -> Crop:
     x, y, w, h = crop
     if width and height and (x >= width or y >= height):
         raise VidgridError(f"crop {fmt_crop(crop)} starts outside the {width}x{height} frame")
+    # Near the right or bottom edge, keep the 16 px minimum by moving the origin
+    # back instead of growing past the frame (ffmpeg would silently shift it).
     if width:
         w = min(w, width - x)
+        if w < 16:
+            w = min(16, width)
+            x = width - w
     if height:
         h = min(h, height - y)
+        if h < 16:
+            h = min(16, height)
+            y = height - h
     x, y = x - x % 2, y - y % 2
-    w, h = max(16, w - w % 2), max(16, h - h % 2)
+    w, h = max(2, w - w % 2), max(2, h - h % 2)
     return x, y, w, h
 
 
@@ -501,15 +509,18 @@ def fit_tile_width(requested: int, cols: int, rows: int, frame: tuple[int, int],
     """Widest tile, no wider than asked, whose sheet Claude reads without shrinking it."""
     edge, cap = FIT_TIERS[tier]
     fw, fh = frame
+    # Never wider than asked or than the source: --fit only ever shrinks.
     tw = min(requested, fw or requested)
-    while tw > 64:
+    while tw > 16:
         # Upper bound of what scale=tw:-2 produces, so rounding never tips it over.
         th = max(2, math.ceil(tw * fh / fw / 2) * 2 + 2) if fw and fh else tw
         w, h = cols * tw, rows * th
         if max(w, h) <= edge and math.ceil(w / PATCH) * math.ceil(h / PATCH) <= cap:
             return tw
         tw -= 2
-    return 64
+    # Nothing fits (a very tall frame on a big grid): use the smallest tile and
+    # let image_tokens report the sheet as shrunk.
+    return max(2, tw)
 
 
 def image_size(path: Path) -> tuple[int, int]:

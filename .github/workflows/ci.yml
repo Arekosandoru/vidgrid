@@ -1,7 +1,10 @@
 name: CI
 
+# Pushes to main and pull requests. A push to a branch with an open PR would
+# otherwise run the whole matrix twice.
 on:
   push:
+    branches: [main]
   pull_request:
 
 jobs:
