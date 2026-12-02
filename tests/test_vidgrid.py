@@ -236,3 +236,191 @@ def test_changes_across_several_sheets(blink_clip: Path, tmp_path: Path) -> None
 def test_timecode_label_includes_the_start_offset() -> None:
     graph = vidgrid.build_filter(1.0, 320, 3, 3, 16, offset=90.0)
     assert r"pts\:hms\:90.000" in graph
+
+
+# ---------------------------------------------------------------- 0.3: tokens, crop, regions, clips
+
+
+def image_dims(path: Path) -> tuple[int, int]:
+    out = subprocess.run(
+        ["ffprobe", "-v", "error", "-select_streams", "v:0",
+         "-show_entries", "stream=width,height", "-of", "csv=p=0", str(path)],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    w, h = out.split(",")[:2]
+    return int(w), int(h)
+
+
+def test_parse_crop_and_span() -> None:
+    assert vidgrid.parse_crop("760,440,200,56") == (760, 440, 200, 56)
+    assert vidgrid.parse_span("40.5-41.8") == (40.5, 41.8)
+    assert vidgrid.parse_span("0:40..0:42") == (40.0, 42.0)
+    for bad in ("1,2,3", "a,b,c,d", "0,0,8,8"):
+        with pytest.raises(vidgrid.VidgridError):
+            vidgrid.parse_crop(bad)
+    with pytest.raises(vidgrid.VidgridError):
+        vidgrid.parse_span("5-3")
+
+
+def test_fit_crop_rounds_to_even_and_clamps() -> None:
+    assert vidgrid.fit_crop((99, 75, 41, 27), 323, 241) == (98, 74, 40, 26)
+    assert vidgrid.fit_crop((300, 200, 100, 100), 320, 240) == (300, 200, 20, 40)
+    with pytest.raises(vidgrid.VidgridError):
+        vidgrid.fit_crop((400, 0, 50, 50), 320, 240)
+
+
+def test_claude_tokens_follow_the_documented_formula() -> None:
+    # Anthropic's examples: 1000x1000 is 1296 tokens; a 4K frame is shrunk to 1560.
+    assert vidgrid.claude_tokens(1000, 1000, "standard") == (1296, False)
+    tokens, shrunk = vidgrid.claude_tokens(3840, 2160, "standard")
+    assert shrunk and tokens <= 1568
+    tokens, shrunk = vidgrid.claude_tokens(3840, 2160, "high")
+    assert shrunk and tokens <= 4784
+
+
+def test_fit_tile_width_stays_inside_the_tier() -> None:
+    for tier, (edge, cap) in vidgrid.FIT_TIERS.items():
+        tw = vidgrid.fit_tile_width(512, 4, 4, (1280, 720), tier)
+        th = round(tw * 720 / 1280 / 2) * 2
+        w, h = 4 * tw, 4 * th
+        assert max(w, h) <= edge
+        assert -(-w // 28) * -(-h // 28) <= cap
+
+
+def test_manifest_reports_tokens_and_uniform_coverage(clip: Path, tmp_path: Path) -> None:
+    out = tmp_path / "sheets"
+    assert vidgrid.main([str(clip), "--out", str(out), "--interval", "1", "--quiet"]) == 0
+    manifest = read_manifest(out)
+    assert manifest["sheet_size"] == list(image_dims(out / "sheet_01.jpg"))
+    assert manifest["image_tokens"]["standard"]["per_image"] > 0
+    assert manifest["coverage"] == {"mode": "uniform", "sampled_every": 1.0, "tiles": 6}
+
+
+def test_fit_standard_keeps_sheets_unshrunk(clip: Path, tmp_path: Path) -> None:
+    out = tmp_path / "sheets"
+    # 4x4 tiles of the 320px clip would be 1280x960: over the standard token cap.
+    assert vidgrid.main(
+        [str(clip), "--out", str(out), "--grid", "4x4", "--count", "16", "--fit", "standard", "--quiet"]
+    ) == 0
+    manifest = read_manifest(out)
+    assert manifest["tile_width"] < 320
+    assert manifest["image_tokens"]["standard"]["shrunk"] is False
+
+
+def test_changes_report_regions_and_coverage(blink_clip: Path, tmp_path: Path) -> None:
+    out = tmp_path / "sheets"
+    assert vidgrid.main([str(blink_clip), "--out", str(out), "--changes", "--outline", "--quiet"]) == 0
+    manifest = read_manifest(out)
+    coverage = manifest["coverage"]
+    assert coverage["mode"] == "changes"
+    assert coverage["changes_found"] == coverage["changes_shown"] == len(all_tiles(manifest))
+    regions = [t["region"] for t in all_tiles(manifest) if "region" in t]
+    assert regions, "the blink should get a change region"
+    # The red box is at 100,80 and 80x60; the reported region must contain it.
+    x, y, w, h = vidgrid.parse_crop(regions[0])
+    assert x <= 100 and y <= 80 and x + w >= 180 and y + h >= 140
+    assert w < 320 and h < 240
+
+
+def test_hidden_changes_are_counted(clip: Path, tmp_path: Path) -> None:
+    out = tmp_path / "sheets"
+    assert vidgrid.main([str(clip), "--out", str(out), "--changes", "--count", "4", "--quiet"]) == 0
+    coverage = read_manifest(out)["coverage"]
+    assert coverage["changes_hidden"] == coverage["changes_found"] - 4 > 0
+    assert coverage["busiest_hidden"]
+
+
+def test_crop_limits_the_frame_and_the_sheets(blink_clip: Path, tmp_path: Path) -> None:
+    out = tmp_path / "frames"
+    assert vidgrid.main([str(blink_clip), "--out", str(out), "--at", "3.1", "--crop", "90,70,100,80", "--quiet"]) == 0
+    (frame,) = out.glob("frame_*.jpg")
+    assert image_dims(frame) == (100, 80)
+
+    out = tmp_path / "sheets"
+    assert vidgrid.main(
+        [str(blink_clip), "--out", str(out), "--changes", "--crop", "90,70,100,80", "--quiet"]
+    ) == 0
+    manifest = read_manifest(out)
+    assert manifest["crop"] == "90,70,100,80"
+    assert manifest["tile_width"] == 100
+
+
+def test_outline_needs_changes(clip: Path) -> None:
+    assert vidgrid.main([str(clip), "--outline", "--quiet"]) == 1
+
+
+def test_clip_gif(blink_clip: Path, tmp_path: Path) -> None:
+    out = tmp_path / "clips"
+    assert vidgrid.main([str(blink_clip), "--out", str(out), "--clip", "2.5-4", "--quiet"]) == 0
+    (gif,) = out.glob("clip_*.gif")
+    assert gif.stat().st_size > 0
+    assert image_dims(gif) == (320, 240)
+
+
+def test_clip_mp4_with_crop(blink_clip: Path, tmp_path: Path) -> None:
+    if not vidgrid.supports_encoder("libx264"):
+        pytest.skip("no libx264 in this ffmpeg build")
+    out = tmp_path / "clips"
+    assert vidgrid.main(
+        [str(blink_clip), "--out", str(out), "--clip", "2.5..4", "--clip-format", "mp4",
+         "--crop", "90,70,100,80", "--quiet"]
+    ) == 0
+    (mp4,) = out.glob("clip_*.mp4")
+    assert image_dims(mp4) == (100, 80)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["--clip", "0-40"], ["--clip", "1-2", "--at", "1"], ["--crop", "400,0,50,50", "--at", "1"]],
+)
+def test_bad_clip_and_crop_requests_fail_cleanly(blink_clip: Path, tmp_path: Path, args: list[str]) -> None:
+    assert vidgrid.main([str(blink_clip), "--out", str(tmp_path / "x"), "--quiet", *args]) == 1
+
+
+def test_region_under_crop_is_in_source_pixels(blink_clip: Path, tmp_path: Path) -> None:
+    out = tmp_path / "sheets"
+    assert vidgrid.main(
+        [str(blink_clip), "--out", str(out), "--changes", "--crop", "60,40,200,160", "--quiet"]
+    ) == 0
+    regions = [t["region"] for t in all_tiles(read_manifest(out)) if "region" in t]
+    assert regions
+    x, y, w, h = vidgrid.parse_crop(regions[0])
+    # The box is at 100,80 80x60 in the full frame, not relative to the crop.
+    assert x <= 100 and y <= 80 and x + w >= 180 and y + h >= 140
+
+
+def test_rotated_phone_video_uses_upright_size(tmp_path: Path) -> None:
+    flat = tmp_path / "flat.mp4"
+    rotated = tmp_path / "rotated.mp4"
+    subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=10",
+         "-t", "2", "-pix_fmt", "yuv420p", str(flat)],
+        check=True, capture_output=True,
+    )
+    made = subprocess.run(
+        ["ffmpeg", "-y", "-loglevel", "error", "-display_rotation", "90", "-i", str(flat),
+         "-c", "copy", str(rotated)],
+        capture_output=True,
+    )
+    if made.returncode != 0:
+        pytest.skip("this ffmpeg cannot write rotation metadata")
+    info = vidgrid.probe(rotated)
+    assert (info["width"], info["height"]) == (240, 320)
+    out = tmp_path / "frames"
+    assert vidgrid.main([str(rotated), "--out", str(out), "--at", "1", "--quiet"]) == 0
+    (frame,) = out.glob("frame_*.jpg")
+    assert image_dims(frame) == (240, 320)
+
+
+def test_crop_near_the_edge_stays_inside_the_frame() -> None:
+    # Codex review on PR #3: a crop 10 px from the edge used to grow past it.
+    for crop in [(310, 0, 50, 50), (0, 230, 50, 50), (318, 238, 20, 20)]:
+        x, y, w, h = vidgrid.fit_crop(crop, 320, 240)
+        assert w >= 16 and h >= 16
+        assert x + w <= 320 and y + h <= 240
+
+
+def test_fit_never_upscales_a_narrow_source() -> None:
+    # Codex review on PR #3: a source narrower than 64 px was scaled up to 64.
+    assert vidgrid.fit_tile_width(512, 3, 3, (40, 30), "standard") == 40
+    assert vidgrid.fit_tile_width(512, 3, 3, (41, 30), "standard") <= 41

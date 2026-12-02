@@ -7,10 +7,16 @@ not be built unless users ask for it.
 ## Next
 
 - **Publish to PyPI** so `uvx` works without a git URL.
-- **Crop to the change.** With `--changes`, optionally zoom each tile onto the
-  region that changed, so a small toast or icon is readable at tile size.
+- **Several videos at once**, for example every `video.webm` Playwright keeps
+  for failed tests, with one manifest per video.
+- **Sharper `--changes` for small edits:** compare against the last few kept
+  frames, not only the previous sample, so a caret blink or a one-word change
+  is told apart from a real UI change.
 - **Measured numbers in the README.** Tokens and tool calls for one real clip:
   raw frames against sheets.
+
+Done in 0.3: crop to a region, change regions in `sheets.json`, token estimates
+and `--fit`, coverage report, evidence clips.
 
 ## Later, if people ask
 
@@ -19,7 +25,8 @@ table when the trigger is met.
 
 | Idea | Revisit when |
 |---|---|
-| MCP server | 3+ issues ask for it, or 100 stars. The Agent Skill already covers Claude Code, Codex and Cursor |
+| MCP server (standard library only) | 3+ issues ask for it, or 100 stars. The Agent Skill already covers Claude Code, Codex and Cursor |
+| OCR of on-screen text | 5+ issues; until then the agent reads text from a `--at --crop` frame |
 | Audio transcript | 5+ issues about sound in bug repros |
 | Documented Python API | 2+ projects import vidgrid as a library |
 
