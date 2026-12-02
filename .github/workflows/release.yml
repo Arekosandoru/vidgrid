@@ -1,35 +1,21 @@
 name: Release
 
-# Push a tag like v0.2.0 to build the wheel and sdist and attach them to a GitHub
-# release. Publishing to PyPI runs only when the repository variable
-# PUBLISH_PYPI is "true", and uses trusted publishing (no API token stored here).
-#
-# Turning PyPI on, once:
-#   1. On pypi.org add a pending publisher: project vidgrid-cli, this repository,
-#      workflow "release.yml", environment "pypi".
-#      https://docs.pypi.org/trusted-publishers/using-a-publisher/
-#   2. gh variable set PUBLISH_PYPI --body true
-#   3. Publish a tag that already exists: gh workflow run release.yml -f tag=v0.2.0
+# Push a tag like v0.3.0 to build the wheel and sdist and attach them to a GitHub
+# release with that version's changelog. vidgrid is installed from this
+# repository; it is not published to PyPI.
 
 on:
   push:
     tags: ["v*"]
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: Existing tag to build and publish, e.g. v0.2.0
-        required: true
 
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
+  TAG: ${{ github.ref_name }}
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: ${{ env.TAG }}
 
       - uses: actions/setup-python@v5
         with:
@@ -52,7 +38,6 @@ jobs:
 
   github-release:
     needs: build
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -71,18 +56,3 @@ jobs:
           version="${TAG#v}"
           awk -v v="$version" '$0 ~ "^## "v" " {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           gh release create "$TAG" dist/* --title "vidgrid $TAG" --notes-file notes.md
-
-  pypi:
-    needs: build
-    if: vars.PUBLISH_PYPI == 'true'
-    runs-on: ubuntu-latest
-    environment: pypi
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist
-          path: dist/
-
-      - uses: pypa/gh-action-pypi-publish@release/v1

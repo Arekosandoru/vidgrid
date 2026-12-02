@@ -6,7 +6,6 @@ not be built unless users ask for it.
 
 ## Next
 
-- **Publish to PyPI** so `uvx` works without a git URL.
 - **Several videos at once**, for example every `video.webm` Playwright keeps
   for failed tests, with one manifest per video.
 - **Sharper `--changes` for small edits:** compare against the last few kept

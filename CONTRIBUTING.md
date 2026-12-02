@@ -41,8 +41,6 @@ download. CI runs them on Linux, macOS and Windows with Python 3.10 and 3.13.
 
 1. Bump `__version__` in `vidgrid.py` and `version` in `pyproject.toml`.
 2. Move the "Unreleased" notes in `CHANGELOG.md` under the new version.
-3. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`. The release
-   workflow builds and creates the GitHub release with that version's
-   changelog. It publishes to PyPI only when the repository variable
-   `PUBLISH_PYPI` is `true`; the one-time setup is at the top of
-   `.github/workflows/release.yml`.
+3. Tag and push: `git tag v0.3.0 && git push origin v0.3.0`. The release
+   workflow builds the wheel and sdist and creates the GitHub release with
+   that version's changelog. vidgrid is not published to PyPI.
