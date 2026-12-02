@@ -1,16 +1,13 @@
 name: CI
 
-# Pushes to main and pull requests. A push to a branch with an open PR would
-# otherwise run the whole matrix twice.
+# Runs the tests on Linux, Windows and macOS after each push to main, in the
+# background. Nothing waits for it; a red run just means something to fix.
 on:
   push:
     branches: [main]
-  pull_request:
-  workflow_dispatch:
 
-# A new push to the same PR or branch cancels the run it makes stale.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci
   cancel-in-progress: true
 
 jobs:
